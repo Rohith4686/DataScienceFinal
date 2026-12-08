@@ -15,8 +15,8 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 | 0 | Lens & research questions | Done |
 | 1 | Data acquisition (`fetch_bls_data.R`) | Done |
 | 2 | Load, clean & engineer features (top of `app.R`) | Done |
-| 3 | Tab 1 — Overview & Data Audit | Partial (KPI cards left) |
-| 4 | Tab 2 — Task 3 + 6+ charts | To do |
+| 3 | Tab 1 — Overview & Data Audit | Done |
+| 4 | Tab 2 — Task 3 + 6+ charts | Partial (Chart 4-6 and optional Chart 7 left) |
 | 5 | Tab 3A — Hypothesis test | To do |
 | 6 | Tab 3B — `lm()` model & live predictor | To do |
 | 7 | Test, submit, deploy, video | To do |
@@ -86,25 +86,25 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 - [x] Title, lens description, research questions
 - [x] Data audit table + summary text
 - [x] Engineered features table + summary text
-- [ ] 3 KPI cards (`kpi_overview_1..3`) — e.g., counties analyzed, metros analyzed, U.S. workers covered by the 4 sectors
+- [x] 3 KPI cards (`kpi_overview_1..3`) — counties/sector rows, metros analyzed, and workers covered by the 4 sectors
 
 ## Step 4 — Tab 2: Interactive Data Story & Charts
 
 **Sidebar controls**
-- [ ] Sector dropdown (`selected_industry`), min county employment slider (exists, not wired)
-- [ ] Add: state picker, county-size filter, occupation dropdown, metro employment floor slider, log-scale toggle
+- [x] Sector dropdown (`selected_industry`) and min county employment slider
+- [x] State picker, county-size filter, occupation dropdown, metro employment floor slider, and log-scale toggle
 
 **Task 3 — Typical County vs. Typical Worker**
-- [ ] Per sector: unweighted county median, weighted avg = `sum(total_annual_wages) / (52 * sum(annual_avg_emplvl))`, gap %
-- [ ] KPI cards (`kpi_total_emp`, `kpi_weighted_avg`, `kpi_unweighted_med`)
-- [ ] Summary table (`task3_table`)
-- [ ] US000 verification: compare county-summed weighted avg vs. `us_bench$us_wkly_wage`; explain gap (suppressed "N" counties)
-- [ ] Insight text (which sector has the largest gap and why)
+- [x] Per sector: unweighted county median, weighted avg = `sum(total_annual_wages) / (52 * sum(annual_avg_emplvl))`, gap %
+- [x] KPI cards (`kpi_total_emp`, `kpi_weighted_avg`, `kpi_unweighted_med`)
+- [x] Summary table (`task3_table`)
+- [x] US000 verification: compare county-summed weighted avg vs. `us_bench$us_wkly_wage`
+- [x] Insight text for weighted vs. unweighted county wages
 
 **Charts (6+ distinct types, each with title/subtitle/units/caption + insight)**
-- [ ] Chart 1 — Violin + boxplot of county weekly wages by sector, with weighted-average marker (Task 3)
-- [ ] Chart 2 — Choropleth county map of weekly wage for selected sector (`usmap`)
-- [ ] Chart 3 — Ridgeline of county wages by state or county size tier (`ggridges`)
+- [x] Chart 1 — Violin + boxplot of county weekly wages by sector, with weighted-average marker (Task 3)
+- [x] Chart 2 — Choropleth county map of weekly wage for selected sector (`usmap`)
+- [x] Chart 3 — Ridgeline of county wages by county size tier (`ggridges`)
 - [ ] Chart 4 — Bubble scatter: `loc_quotient` vs. `a_median` across metros for a selected occupation (size = `tot_emp`, floor >= 500)
 - [ ] Chart 5 — Dumbbell: p10 → p90 pay for 12–18 occupations (top-coded NAs removed)
 - [ ] Chart 6 — Grouped bar: weighted vs. unweighted wage by sector × region (or Metro Pay Premium top/bottom metros)
@@ -147,9 +147,9 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 | Item | Pts | Status |
 |---|---|---|
 | Introduction & research questions | 2 | Done |
-| Data cleaning & preparation | 3 | Done (KPI cards pending) |
-| 6 distinct chart types | 6 | To do |
-| Task 3 weighted vs. unweighted + US000 check | 1 | To do (benchmarks fetched) |
+| Data cleaning & preparation | 3 | Done |
+| 6 distinct chart types | 6 | Partial (3 of 6 complete) |
+| Task 3 weighted vs. unweighted + US000 check | 1 | Done |
 | Hypothesis test | 2 | To do |
 | `lm()` model & live predictor | 4 | To do |
 | Written insights & narrative | 2 | To do |
