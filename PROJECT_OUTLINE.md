@@ -16,10 +16,10 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 | 1 | Data acquisition (`fetch_bls_data.R`) | Done |
 | 2 | Load, clean & engineer features (top of `app.R`) | Done |
 | 3 | Tab 1 — Overview & Data Audit | Done |
-| 4 | Tab 2 — Task 3 + 6+ charts | Partial (Chart 4-6 and optional Chart 7 left) |
-| 5 | Tab 3A — Hypothesis test | To do |
-| 6 | Tab 3B — `lm()` model & live predictor | To do |
-| 7 | Test, submit, deploy, video | To do |
+| 4 | Tab 2 — Task 3 + six charts | Done |
+| 5 | Tab 3A — Hypothesis test | Done |
+| 6 | Tab 3B — `lm()` model & live predictor | Done |
+| 7 | Test, submit, deploy, video | Partial (team recording and course submission pending) |
 
 ---
 
@@ -29,7 +29,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 - [x] Install packages: httr2, jsonlite, tidyverse, readxl, scales, broom, shiny, shinydashboard, ggridges, usmap
 - [x] Flatten repo layout (`app.R`, `fetch_bls_data.R`, `data/` at root; removed `306/`, `__MACOSX`, `.DS_Store`)
 - [x] Add `.gitignore`
-- [ ] Commit & push current progress to GitHub (`aryangkabe/DataScienceFinal`)
+- [x] Track the project and downloaded CSVs in GitHub (`aryangkabe/DataScienceFinal`)
 
 ## Step 0 — Lens & Research Questions
 
@@ -105,37 +105,39 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 - [x] Chart 1 — Violin + boxplot of county weekly wages by sector, with weighted-average marker (Task 3)
 - [x] Chart 2 — Choropleth county map of weekly wage for selected sector (`usmap`)
 - [x] Chart 3 — Ridgeline of county wages by county size tier (`ggridges`)
-- [ ] Chart 4 — Bubble scatter: `loc_quotient` vs. `a_median` across metros for a selected occupation (size = `tot_emp`, floor >= 500)
-- [ ] Chart 5 — Dumbbell: p10 → p90 pay for 12–18 occupations (top-coded NAs removed)
-- [ ] Chart 6 — Grouped bar: weighted vs. unweighted wage by sector × region (or Metro Pay Premium top/bottom metros)
+- [x] Chart 4 — Bubble scatter of metro specialization and pay for a selected occupation and employment floor
+- [x] Chart 5 — Dumbbell chart of the 12 widest reported p10–p90 annual pay ranges, filterable by occupation family
+- [x] Chart 6 — Grouped bar chart of weighted and unweighted weekly wages by Census region for the selected sector
 - [ ] (Optional) Chart 7 — Strip/jitter of median pay by SOC family sized by employment
 
 ## Step 5 — Tab 3A: Hypothesis Test (top of `app.R`, STEP 2 in template)
 
-- [ ] Choose test — planned: one-way ANOVA `aov(log_wkly_wage ~ region)` within a sector (or across `county_size`); alt: `cor.test(loc_quotient, a_median)`
-- [ ] Display H0 / H1 in plain English
-- [ ] Test name, groups, sample size
-- [ ] Statistic, p-value, decision at α = 0.05
-- [ ] Plain-English conclusion (+ optional Tukey HSD)
+- [x] One-way ANOVA of log weekly Information wages across Census regions
+- [x] Display H0 and H1 in plain English
+- [x] Show test name, regions, and sample sizes
+- [x] Display F statistic, p-value, and decision at α = 0.05
+- [x] Explain the result and test assumptions in plain language
 
 ## Step 6 — Tab 3B: `lm()` Model & Live Predictor (bottom of `server`, fit once)
 
-- [ ] Model — planned: `log(annual_avg_wkly_wage) ~ log(workers_per_estab) + log(annual_avg_estabs) + industry_clean` (+ `county_size`/`region`)
-- [ ] Rationale + fitted equation card
-- [ ] KPI cards: N, R² / Adjusted R², F-statistic & p-value (+ RSE)
-- [ ] Coefficient table (`broom::tidy`) with plain-language interpretation (elasticities)
-- [ ] Linear trend plot with `geom_smooth(method = "lm")`
-- [ ] Residuals vs. fitted plot with zero line + limitations notes
-- [ ] Prediction inputs for every predictor (sector, establishments, workers per establishment, …)
-- [ ] `predict(..., interval = "confidence")`, back-transform with `exp()`, compare to sector median / US000 benchmark
-- [ ] Prediction plot (sector distribution + predicted value line)
+- [x] Fit `log(annual_avg_wkly_wage) ~ log(workers_per_estab) + log(annual_avg_estabs) + industry_clean` once per session
+- [x] Rationale and fitted equation card
+- [x] KPI cards for N, R², adjusted R², F statistic, and p-value
+- [x] Coefficient table (`broom::tidy`) with plain-language interpretations
+- [x] Linear trend plot with `geom_smooth(method = "lm")`
+- [x] Residuals vs. fitted plot with zero line and limitations notes
+- [x] Prediction inputs for sector, establishments, and workers per establishment
+- [x] Back-transform the fitted geometric mean and its 95% confidence interval, then compare with the sector county median and US000 benchmark
+- [x] Prediction plot with sector wage distribution and benchmark markers
+- [x] Verify all four sectors, reactive predictions, input validation, and model outputs with `shiny::testServer()`
 
 ## Step 7 — Finish & Submit
 
-- [ ] Replace all remaining `TODO` text in `app.R`
-- [ ] Check every chart: no overlapping text, units on axes, "Source: U.S. Bureau of Labor Statistics" caption
-- [ ] `shiny::runApp()` runs with no errors/warnings
-- [ ] Commit & push to GitHub regularly
+- [x] Verify local Shiny startup and that the dashboard responds over HTTP
+- [x] Replace all remaining `TODO` text in `app.R`
+- [x] Exercise all six chart outputs, the test, and the live predictor with `shiny::testServer()`
+- [x] Inspect all six default chart renders for label overlap, units, and BLS source captions
+- [x] Run `shiny::runApp()` and confirm the dashboard loads. The R 4.6.1 verification environment emitted package-build version warnings for binaries built under R 4.6.2.
 - [ ] Submit zip or GitHub link (`fetch_bls_data.R`, `app.R`, `data/`)
 - [ ] (Extra credit +0.5) `renv.lock` → Posit Connect Cloud deploy (note: R 4.6.2 installed; Connect supports up to 4.6.0 — may need 4.5.x)
 - [ ] Record ≤ 10-minute video; every team member explains their part (−2 pts if missing)
@@ -148,10 +150,10 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 |---|---|---|
 | Introduction & research questions | 2 | Done |
 | Data cleaning & preparation | 3 | Done |
-| 6 distinct chart types | 6 | Partial (3 of 6 complete) |
+| 6 distinct chart types | 6 | Implemented and render-tested |
 | Task 3 weighted vs. unweighted + US000 check | 1 | Done |
-| Hypothesis test | 2 | To do |
-| `lm()` model & live predictor | 4 | To do |
-| Written insights & narrative | 2 | To do |
+| Hypothesis test | 2 | Done |
+| `lm()` model & live predictor | 4 | Done |
+| Written insights & narrative | 2 | Done |
 | Extra credit: Posit Connect deploy | +0.5 | To do |
 | Video (required, −2 if missing) | — | To do |
