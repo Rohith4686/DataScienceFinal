@@ -134,22 +134,27 @@ message(sprintf("Saved data/bls_timeseries.csv (%d rows)", nrow(ts_df)))
 # 2. QCEW: County-Level Employment & Weekly Wages by Industry (CSV Slice API)
 # ==============================================================================
 qcew_industries <- c(
-  # Starter sectors (uncomment or add more 2-digit NAICS codes below)
+  # "Urban vs. Rural Wealth Engines" bundle: two metro-hub sectors (Tech, Finance)
+  # vs. two rural/industrial sectors (Mining/Oil & Gas, Manufacturing)
   "10"    = "Total_All_Industries",
-  "44_45" = "Retail_Trade",
   "51"    = "Information_Tech_Media",
-  "62"    = "Healthcare_Social_Assistance"
-  # Optional additional sectors - uncomment any you want to include:
-  # , "31_33" = "Manufacturing"
+  "52"    = "Finance_Insurance",
+  "21"    = "Mining_Oil_Gas_Extraction",
+  "31_33" = "Manufacturing"
+  # Other optional sectors:
+  # , "44_45" = "Retail_Trade"
+  # , "62"    = "Healthcare_Social_Assistance"
   # , "72"    = "Accommodation_Food_Services"
-  # , "52"    = "Finance_Insurance"
   # , "54"    = "Professional_Scientific_Tech_Services"
-  # , "21"    = "Mining_Oil_Gas_Extraction"
   # , "23"    = "Construction"
   # , "48_49" = "Transportation_Warehousing"
   # , "61"    = "Educational_Services_Private"
   # , "71"    = "Arts_Entertainment_Recreation"
 )
+
+# Raw industry CSVs, downloaded once and reused for both county rows and
+# official national/state benchmark rows
+qcew_raw_cache <- list()
 
 fetch_qcew_counties <- function(year = 2024, quarter = "a", industries = qcew_industries) {
   qtr_label <- if (tolower(as.character(quarter)) == "a") "Annual" else paste0("Q", quarter)
@@ -166,7 +171,7 @@ fetch_qcew_counties <- function(year = 2024, quarter = "a", industries = qcew_in
       req_perform()
 
     df <- read_csv(
-      resp_body_string(resp),
+      I(resp_body_string(resp)),
       col_types = cols(
         area_fips       = col_character(),
         industry_code   = col_character(),
@@ -175,6 +180,7 @@ fetch_qcew_counties <- function(year = 2024, quarter = "a", industries = qcew_in
       ),
       show_col_types = FALSE
     )
+    qcew_raw_cache[[paste(year, quarter, code)]] <<- mutate(df, industry_label = label)
 
     # Raw QCEW industry CSVs mix national (US000), statewide (XX000), MSA, and county
     # rows across ownership types (0 = All, 1-3 = Federal/State/Local Gov, 5 = Private).
@@ -205,6 +211,22 @@ message("Fetching QCEW county-level wages...")
 qcew_df <- fetch_qcew_counties(year = 2024, quarter = "a")
 write_csv(qcew_df, "data/bls_qcew_county.csv")
 message(sprintf("Saved data/bls_qcew_county.csv (%d rows)", nrow(qcew_df)))
+
+# Official BLS benchmark rows for Task 3 verification (never summed with counties):
+#   US000 national:  agglvl 10 / own 0 (Total) and agglvl 14 / own 5 (private sector)
+#   XX000 statewide: agglvl 50 / own 0 (Total) and agglvl 54 / own 5 (private sector)
+qcew_bench <- list_rbind(qcew_raw_cache) |>
+  filter(
+    (industry_code == "10" & own_code == 0 & agglvl_code %in% c(10, 50)) |
+    (industry_code != "10" & own_code == 5 & agglvl_code %in% c(14, 54))
+  ) |>
+  select(any_of(c(
+    "area_fips", "own_code", "industry_code", "industry_label", "agglvl_code",
+    "year", "qtr", "disclosure_code", "annual_avg_estabs", "annual_avg_emplvl",
+    "total_annual_wages", "annual_avg_wkly_wage", "avg_annual_pay"
+  )))
+write_csv(qcew_bench, "data/bls_qcew_benchmarks.csv")
+message(sprintf("Saved data/bls_qcew_benchmarks.csv (%d rows)", nrow(qcew_bench)))
 
 
 # ==============================================================================

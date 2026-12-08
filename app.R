@@ -98,24 +98,23 @@ state_lookup <- tibble(
 #
 # 1a. Uncomment and load the CSVs you plan to use from `data/`:
 # --- YOUR CODE HERE (STEP 1a: Load CSVs from data/) --------------------------
-# qcew_raw <- read_csv(
-#   "data/bls_qcew_county.csv",
-#   col_types = cols(area_fips = col_character(), industry_code = col_character(), .default = col_guess()),
-#   show_col_types = FALSE
-# )
-# ts_raw   <- read_csv("data/bls_timeseries.csv", show_col_types = FALSE)
-# oews_nat <- read_csv(
-#   "data/bls_oews_national.csv",
-#   col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
-#   show_col_types = FALSE
-# )
-# oews_msa <- read_csv(
-#   "data/bls_oews_msa.csv",
-#   col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
-#   show_col_types = FALSE
-# )
+# Lens: Geographic Divide - "Urban vs. Rural Wealth Engines"
+#   QCEW 2024 county wages (Tech 51, Finance 52, Mining/Oil & Gas 21, Manufacturing 31-33)
+#   + OEWS May 2024 metro & national occupational wages.
+# FIPS / area / SOC codes are forced to character so leading zeros survive ("01001").
+qcew_col_types <- cols(
+  area_fips = col_character(), industry_code = col_character(),
+  qtr = col_character(), .default = col_guess()
+)
+oews_col_types <- cols(
+  area = col_character(), occ_code = col_character(), naics = col_character(),
+  prim_state = col_character(), .default = col_guess()
+)
 
-
+qcew_raw       <- read_csv("data/bls_qcew_county.csv",     col_types = qcew_col_types, show_col_types = FALSE)
+qcew_bench_raw <- read_csv("data/bls_qcew_benchmarks.csv", col_types = qcew_col_types, show_col_types = FALSE)
+oews_msa_raw   <- read_csv("data/bls_oews_msa.csv",        col_types = oews_col_types, show_col_types = FALSE)
+oews_nat_raw   <- read_csv("data/bls_oews_national.csv",   col_types = oews_col_types, show_col_types = FALSE)
 # --- END STEP 1a -------------------------------------------------------------
 
 # 1b. TODO (Task 2): Write your data audit, cleaning, and feature-engineering code here!
@@ -129,11 +128,216 @@ state_lookup <- tibble(
 #     quits_to_layoffs, workers_per_estab, spread_ratio, pay_skew, Metro Pay Premium)
 # --- YOUR CODE HERE (STEP 1b: Clean, Audit & Engineer Features) --------------
 
+# ---- QCEW: county rows only, 50 states + DC ---------------------------------
+# fetch_bls_data.R already kept county-level rows (agglvl 70/74) and dropped
+# "N" (disclosure-suppressed) rows. Here we also drop:
+#   - unknown/unassigned counties ending in 999 (and any statewide 000 rows)
+#   - Puerto Rico (72) and Virgin Islands (78), which sit outside state_lookup
+#   - non-positive employment / establishments / wages (guards ratios & logs)
+industry_labels <- c(
+  Information_Tech_Media    = "Tech & Information (51)",
+  Finance_Insurance         = "Finance & Insurance (52)",
+  Manufacturing             = "Manufacturing (31-33)",
+  Mining_Oil_Gas_Extraction = "Mining & Oil/Gas (21)"
+)
+hub_sectors <- c("Information_Tech_Media", "Finance_Insurance")
 
+qcew_geo <- qcew_raw |>
+  filter(
+    !str_detect(area_fips, "(000|999)$"),
+    str_sub(area_fips, 1, 2) <= "56"
+  ) |>
+  mutate(state_fips = str_sub(area_fips, 1, 2)) |>
+  inner_join(state_lookup, by = "state_fips")
+
+# County names for chart labels (CT's 2022 planning-region FIPS may be absent
+# from usmap, so fall back to a FIPS label)
+county_names <- suppressWarnings(usmap::fips_info(unique(qcew_geo$area_fips))) |>
+  transmute(area_fips = fips, county_name = paste0(str_remove(county, " County$"), ", ", abbr))
+
+# Official BLS benchmark rows (US000 national + XX000 statewide), kept separate
+# from county rows so they are never double-counted
+us_bench <- qcew_bench_raw |>
+  filter(area_fips == "US000") |>
+  transmute(
+    industry_label,
+    us_estabs      = annual_avg_estabs,
+    us_emp         = annual_avg_emplvl,
+    us_total_wages = total_annual_wages,
+    us_wkly_wage   = annual_avg_wkly_wage
+  )
+us_total_emp <- us_bench$us_emp[us_bench$industry_label == "Total_All_Industries"]
+
+state_bench <- qcew_bench_raw |>
+  filter(str_detect(area_fips, "000$"), area_fips != "US000") |>
+  mutate(state_fips = str_sub(area_fips, 1, 2)) |>
+  inner_join(state_lookup, by = "state_fips")
+
+# All-industries county totals: used as the county-size denominator below
+qcew_total_clean <- qcew_geo |>
+  filter(industry_label == "Total_All_Industries", annual_avg_emplvl > 0) |>
+  left_join(county_names, by = "area_fips") |>
+  mutate(county_name = coalesce(county_name, paste0("FIPS ", area_fips, ", ", state_abbr)))
+
+county_totals <- qcew_total_clean |>
+  select(area_fips, county_total_emp = annual_avg_emplvl, county_total_wkly_wage = annual_avg_wkly_wage)
+
+qcew_clean <- qcew_geo |>
+  filter(
+    industry_label != "Total_All_Industries",
+    annual_avg_emplvl > 0, annual_avg_estabs > 0, annual_avg_wkly_wage > 0
+  ) |>
+  left_join(county_totals, by = "area_fips") |>
+  left_join(select(us_bench, industry_label, us_emp, us_wkly_wage), by = "industry_label") |>
+  left_join(county_names, by = "area_fips") |>
+  mutate(
+    county_name       = coalesce(county_name, paste0("FIPS ", area_fips, ", ", state_abbr)),
+    industry_clean    = factor(unname(industry_labels[industry_label]), levels = industry_labels),
+    sector_type       = if_else(industry_label %in% hub_sectors, "Metro-hub sector", "Rural/industrial sector"),
+    workers_per_estab = annual_avg_emplvl / annual_avg_estabs,
+    log_wkly_wage     = log(annual_avg_wkly_wage),
+    sector_share_pct  = 100 * annual_avg_emplvl / county_total_emp,
+    county_lq         = (annual_avg_emplvl / county_total_emp) / (us_emp / us_total_emp),
+    wage_vs_us_pct    = 100 * (annual_avg_wkly_wage / us_wkly_wage - 1),
+    county_size       = cut(
+      county_total_emp,
+      breaks = c(-Inf, 10000, 100000, Inf), right = FALSE,
+      labels = c("Rural / small (<10k jobs)", "Mid-size (10k-100k jobs)", "Large hub (100k+ jobs)")
+    ),
+    small_area = annual_avg_emplvl < 50
+  ) |>
+  group_by(industry_clean) |>
+  mutate(
+    wage_outlier = annual_avg_wkly_wage > quantile(annual_avg_wkly_wage, 0.99),
+    wpe_outlier  = workers_per_estab > quantile(workers_per_estab, 0.99)
+  ) |>
+  ungroup()
+
+# ---- OEWS national: detailed occupations only -------------------------------
+# OEWS stacks total/major/minor/broad/detailed levels in one table; each level
+# sums to the same ~154M workers, so every chart uses exactly one o_group.
+soc_families <- oews_nat_raw |>
+  filter(o_group == "major") |>
+  transmute(soc_major = str_sub(occ_code, 1, 2), soc_family = str_remove(occ_title, " Occupations$"))
+
+add_wage_features <- function(df) {
+  df |>
+    mutate(
+      soc_major      = str_sub(occ_code, 1, 2),
+      occ_short      = str_trunc(occ_title, 40),
+      top_coded_p90  = is.na(a_pct90) & !is.na(a_pct10),
+      spread_ratio   = a_pct90 / a_pct10,
+      pay_gap        = a_pct90 - a_pct10,
+      pay_skew       = (a_mean - a_median) / a_median
+    ) |>
+    left_join(soc_families, by = "soc_major")
+}
+
+oews_nat_clean <- oews_nat_raw |>
+  filter(o_group == "detailed") |>
+  add_wage_features()
+
+# ---- OEWS metro: 50 states + DC, detailed + major levels --------------------
+# Drop Puerto Rico metros, shorten hyphenated names
+# ("San Jose-Sunnyvale-Santa Clara, CA" -> "San Jose, CA"), and protect
+# single-city hyphenated names like Winston-Salem.
+shorten_metro <- function(x) {
+  x |>
+    str_replace_all("Winston-Salem", "Winston~Salem") |>
+    str_replace("^([^-,]+)[^,]*,\\s*([A-Z]{2}).*$", "\\1, \\2") |>
+    str_replace_all("~", "-")
+}
+
+oews_msa_geo <- oews_msa_raw |>
+  filter(prim_state %in% state_lookup$state_abbr) |>
+  left_join(select(state_lookup, prim_state = state_abbr, region), by = "prim_state") |>
+  mutate(metro_short = shorten_metro(area_title))
+
+# Metro Pay Premium joins each metro's detailed occupation to the U.S. median.
+# ~3,000 rows lack tot_emp / loc_quotient (suppressed) and tiny metros produce
+# extreme LQs (up to ~366), so has_emp and meets_floor (tot_emp >= 500) flag
+# rows usable in scatter plots and models.
+oews_msa_clean <- oews_msa_geo |>
+  filter(o_group == "detailed") |>
+  add_wage_features() |>
+  left_join(
+    select(oews_nat_clean, occ_code, a_median_nat = a_median, tot_emp_nat = tot_emp),
+    by = "occ_code"
+  ) |>
+  mutate(
+    metro_premium_pct = 100 * (a_median - a_median_nat) / a_median_nat,
+    has_emp           = !is.na(tot_emp) & !is.na(loc_quotient),
+    meets_floor       = has_emp & tot_emp >= 500
+  )
+
+oews_msa_major <- oews_msa_geo |>
+  filter(o_group == "major") |>
+  add_wage_features()
+
+# ---- Data audit summary (shown on Tab 1) ------------------------------------
+n_states_mining <- n_distinct(qcew_clean$state_abbr[qcew_clean$industry_label == "Mining_Oil_Gas_Extraction"])
+county_counts   <- qcew_clean |> count(industry_clean)
+county_count_txt <- paste0(county_counts$industry_clean, ": ", comma(county_counts$n), collapse = "; ")
+
+audit_tbl <- tribble(
+  ~Dataset, ~`Audit Check`, ~Result, ~`How It Was Handled`,
+  "QCEW county", "Unknown/unassigned county rows (FIPS ending 999)",
+    comma(sum(str_detect(qcew_raw$area_fips, "999$"))),
+    "Dropped with end-anchored regex (000|999)$",
+  "QCEW county", "Puerto Rico / Virgin Islands rows (state FIPS > 56)",
+    comma(sum(str_sub(qcew_raw$area_fips, 1, 2) > "56")),
+    "Dropped - analysis covers 50 states + DC",
+  "QCEW county", "Statewide totals (000) & US000 in county file",
+    comma(sum(str_detect(qcew_raw$area_fips, "000$"))),
+    "None present; official US000/state rows kept in a separate benchmark file",
+  "QCEW county", "Non-positive employment, establishments, or wages",
+    comma(sum(qcew_raw$annual_avg_emplvl <= 0 | qcew_raw$annual_avg_estabs <= 0 | qcew_raw$annual_avg_wkly_wage <= 0)),
+    "Guard filter (> 0) before ratios and log(wage)",
+  "QCEW county", "Counties reported per sector (disclosure suppression)",
+    county_count_txt,
+    paste0("Mining appears in far fewer counties (", n_states_mining, " states) - many are suppressed or have none"),
+  "QCEW county", "Small-area noise: sector rows with < 50 workers",
+    comma(sum(qcew_clean$small_area)),
+    "Flagged (small_area); sidebar employment floor filters them",
+  "QCEW county", "Upper-tail outliers (> 99th pct wage or workplace size)",
+    paste0(sum(qcew_clean$wage_outlier), " wage / ", sum(qcew_clean$wpe_outlier), " size"),
+    "Flagged (wage_outlier, wpe_outlier) and annotated rather than deleted",
+  "OEWS metro", "Puerto Rico metro rows",
+    comma(sum(!oews_msa_raw$prim_state %in% state_lookup$state_abbr)),
+    "Dropped to match QCEW's 50 states + DC",
+  "OEWS metro & national", "SOC hierarchy levels stacked in one table",
+    paste0("National: ", paste(count(oews_nat_raw, o_group)$o_group, collapse = "/"),
+           " each sum to ~", comma(round(sum(oews_nat_raw$tot_emp[oews_nat_raw$o_group == "detailed"], na.rm = TRUE) / 1e6)), "M workers"),
+    "Filtered to one o_group per chart (detailed jobs or major families)",
+  "OEWS metro", "Missing tot_emp / loc_quotient (detailed)",
+    comma(sum(!oews_msa_clean$has_emp)),
+    "Excluded from bubble/scatter plots and models (has_emp flag)",
+  "OEWS metro", "Tiny-metro rows below 500 workers (detailed)",
+    comma(sum(oews_msa_clean$has_emp & !oews_msa_clean$meets_floor)),
+    paste0("Employment floor tot_emp >= 500 (max raw LQ = ", round(max(oews_msa_clean$loc_quotient, na.rm = TRUE)), ")"),
+  "OEWS metro", "Top-coded 90th pct (a_pct90 = NA, >= $239,200)",
+    comma(sum(oews_msa_clean$top_coded_p90)),
+    "Flagged; dropped from dumbbell/spread_ratio views",
+  "OEWS national", "Missing a_median / a_pct90 / h_median (detailed)",
+    paste0(sum(is.na(oews_nat_clean$a_median)), " / ", sum(is.na(oews_nat_clean$a_pct90)), " / ", sum(is.na(oews_nat_clean$h_median))),
+    "Use annual columns (hourly NA for teachers, pilots); drop NA before charts"
+)
+
+features_tbl <- tribble(
+  ~Feature, ~Dataset, ~Formula, ~`What It Measures`,
+  "workers_per_estab", "QCEW", "annual_avg_emplvl / annual_avg_estabs", "Average workplace size in a county-sector",
+  "county_size", "QCEW", "County all-industry jobs: <10k / 10k-100k / 100k+", "Urban-vs-rural proxy (rural, mid-size, large hub)",
+  "sector_share_pct", "QCEW", "100 x sector jobs / county total jobs", "Local job mix - how much of the county economy the sector is",
+  "county_lq", "QCEW + US000", "(sector jobs / county jobs) / (U.S. sector jobs / U.S. jobs)", "County specialization in a sector (> 1 = concentrated)",
+  "wage_vs_us_pct", "QCEW + US000", "100 x (county wage / U.S. sector wage - 1)", "County pay premium vs. the official national sector wage",
+  "region / state_abbr", "QCEW, OEWS", "Join state_lookup on state FIPS or prim_state", "Census region & state for geographic comparisons",
+  "Metro Pay Premium (%)", "OEWS metro + national", "100 x (a_median_msa - a_median_nat) / a_median_nat", "What a metro pays for the same job vs. U.S. median",
+  "spread_ratio / pay_gap", "OEWS", "a_pct90 / a_pct10 and a_pct90 - a_pct10", "Career earnings upside within an occupation",
+  "pay_skew", "OEWS", "(a_mean - a_median) / a_median", "Top-heaviness of pay"
+)
 # --- END STEP 1b -------------------------------------------------------------
 
-# TODO: Replace with real dropdown choices from your cleaned dataset (e.g., sort(unique(qcew_clean$industry_clean)))
-filter_choices <- c("TODO: Load your data in STEP 1")
+filter_choices <- levels(qcew_clean$industry_clean)
 
 # ==============================================================================
 # TODO (STEP 2): RUN YOUR STATISTICAL HYPOTHESIS TEST (Task 5A)
@@ -157,7 +361,7 @@ filter_choices <- c("TODO: Load your data in STEP 1")
 ui <- dashboardPage(
   skin = "blue",
 
-  dashboardHeader(title = "BLS Final Project", titleWidth = 260),
+  dashboardHeader(title = "Where Work Pays", titleWidth = 260),
 
   dashboardSidebar(
     width = 260,
@@ -430,13 +634,19 @@ ui <- dashboardPage(
         fluidRow(
           box(
             width = 12, status = "primary",
-            h3("TODO: Your Project Title Here (BLS Labor Market Data Story)", style = "margin-top: 0; font-weight: 600;"),
-            p("TODO: Briefly state your Task 1 Focus Area (e.g., Wages/Inflation/Turnover, Industry Spotlight, Geographic Divide, or Career Earnings) and which 2+ BLS datasets you are analyzing.",
+            h3("Where Work Pays: The Urban vs. Rural Geography of American Wages", style = "margin-top: 0; font-weight: 600;"),
+            p(tags$b("Focus lens: Geographic Divide. "),
+              "Do high-paying jobs cluster in a handful of big metro hubs, or are they spread across rural America? ",
+              "We contrast two metro-hub sectors (Tech & Information, Finance & Insurance) with two rural/industrial sectors ",
+              "(Mining & Oil/Gas, Manufacturing) using ", tags$b("QCEW 2024 county wages"), " and ",
+              tags$b("OEWS May 2024 metro & national occupational wages"), ".",
               style = "color: #4a5568;"),
             tags$ol(
-              tags$li("TODO: Research Question 1..."),
-              tags$li("TODO: Research Question 2..."),
-              tags$li("TODO: Research Question 3...")
+              tags$li("Where are the highest-paying counties for each sector - do Tech and Finance peak in large metro hubs while Mining and Manufacturing peak in rural counties?"),
+              tags$li("How big is the gap between the 'typical county' (unweighted median) and the 'typical worker' (employment-weighted average) in each sector, and what does it reveal about geographic concentration?"),
+              tags$li("Do county weekly wages differ significantly across U.S. Census regions and county size tiers?"),
+              tags$li("Across metro areas, does specialization in an occupation (location quotient) go hand in hand with higher pay, and how large are metro pay premiums vs. the U.S. median?"),
+              tags$li("How well do workplace size, business count, and sector predict a county's weekly wage?")
             )
           )
         ),
@@ -452,14 +662,19 @@ ui <- dashboardPage(
         fluidRow(
           box(
             title = "Data Cleaning & Audit Summary (Task 2)",
-            status = "warning", solidHeader = TRUE, width = 6,
-            p("TODO: Summarize how you handled missing values (e.g., 2025-10-01 NAs or OEWS suppression), non-county 000/999 rows, territories, and o_group filtering."),
+            status = "warning", solidHeader = TRUE, width = 12,
+            p("All cleaning runs once at app startup. QCEW is limited to true county rows in the 50 states + DC (999 'unknown county' rows and PR/VI dropped), ",
+              "with official US000 and statewide totals kept in a separate benchmark table so they are never double-counted. ",
+              "OEWS is filtered to one SOC level per view, suppressed employment/LQ rows and top-coded wages are flagged rather than silently dropped, ",
+              "and small-area noise is controlled with employment floors (50 workers per county-sector, 500 per metro-occupation)."),
             tableOutput("audit_table")
-          ),
+          )
+        ),
+        fluidRow(
           box(
             title = "Engineered Features Summary (Task 2)",
-            status = "success", solidHeader = TRUE, width = 6,
-            p("TODO: List the derived features you created (e.g., Real_Wage, workers_per_estab, spread_ratio, Metro Pay Premium)."),
+            status = "success", solidHeader = TRUE, width = 12,
+            p("Derived features that turn raw counts into comparable measures of pay, workplace size, local specialization, and urban-vs-rural context."),
             tableOutput("features_table")
           )
         )
@@ -634,21 +849,8 @@ server <- function(input, output, session) {
     valueBox("TODO", "Groups / Time Span", color = "purple", width = NULL)
   })
 
-  output$audit_table <- renderTable({
-    # TODO (Task 2): Build a summary tibble of your real audit counts (raw vs. dropped vs. clean)
-    tibble(
-      `Audit Check` = c("TODO: Missing values / 2025-10-01 NAs", "TODO: Non-county / territory / o_group filter"),
-      Result        = c("Add your counts here", "Add your counts here")
-    )
-  }, striped = TRUE, width = "100%")
-
-  output$features_table <- renderTable({
-    # TODO (Task 2): List the derived features you engineered and what each measures
-    tibble(
-      Feature = c("TODO: Feature 1", "TODO: Feature 2"),
-      Meaning = c("Explain what Feature 1 measures", "Explain what Feature 2 measures")
-    )
-  }, striped = TRUE, width = "100%")
+  output$audit_table    <- renderTable(audit_tbl,    striped = TRUE, width = "100%")
+  output$features_table <- renderTable(features_tbl, striped = TRUE, width = "100%")
 
   # --- TAB 2 OUTPUTS (Interactive Explorer, Task 3 & 6+ Charts) --------------
   # TODO: Create a reactive() that filters your cleaned dataset using input$selected_industry / input$min_emp
