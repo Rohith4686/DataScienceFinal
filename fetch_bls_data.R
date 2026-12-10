@@ -1,14 +1,4 @@
-# ==============================================================================
-# BLS Data Acquisition Script - Final Project Starter
-# Downloads 4 official U.S. Bureau of Labor Statistics (BLS) datasets into data/:
-#   1. Time Series (CPI, CES, Unemployment, JOLTS): BLS Public API returns JSON
-#      in year chunks/batches -> parsed, combined into one tibble, saved as CSV.
-#   2. QCEW County Wages: BLS Slice API returns per-industry CSVs -> filtered to
-#      county-level rows, combined across sectors, saved as CSV.
-#   3. OEWS National & Metro Wages: BLS publishes ZIPs with Excel (.xlsx) files
-#      -> unzipped, suppression markers converted to NA, saved as CSV.
-# Run once locally from the project directory:  Rscript fetch_bls_data.R
-# ==============================================================================
+# Download BLS time-series, QCEW, and OEWS data into data/.
 
 required_pkgs <- c("httr2", "dplyr", "readr", "readxl", "purrr", "stringr", "tibble")
 missing_pkgs <- setdiff(required_pkgs, rownames(installed.packages()))
@@ -35,12 +25,7 @@ dir.create("data", showWarnings = FALSE, recursive = TRUE)
 
 BLS_USER_AGENT <- "Mozilla/5.0 (compatible; StudentResearchProject/1.0; +https://www.bls.gov)"
 
-# ==============================================================================
-# 1. TIME SERIES: CPI, CES, Unemployment, and JOLTS (via BLS Public Data API)
-# The BLS API returns nested JSON (max 10 yrs / 25 series per request in v1, or
-# 20 yrs / 50 series with a free v2 key). We fetch each chunk/batch, parse all
-# JSON responses, combine them into one tidy tibble, and write bls_timeseries.csv.
-# ==============================================================================
+# Time series from the BLS Public Data API.
 series_map <- c(
   "CUSR0000SA0"            = "CPI_All_Items",
   "CUSR0000SA0L1E"         = "CPI_Core_Ex_Food_Energy",
@@ -54,9 +39,6 @@ series_map <- c(
   "JTS000000000000000HIL"  = "JOLTS_Hires_k",
   "JTS000000000000000QUL"  = "JOLTS_Quits_k",
   "JTS000000000000000LDL"  = "JOLTS_Layoffs_Discharges_k"
-  # Optional: add more BLS series IDs from https://www.bls.gov/help/hlpforma.htm
-  # , "LNS14000003"    = "Unemployment_Rate_White_Pct"
-  # , "CUSR0000SETB01" = "CPI_Gasoline_All_Types"
 )
 
 fetch_bls_timeseries <- function(series_map, start_year = 2015, end_year = 2025) {
@@ -130,30 +112,16 @@ write_csv(ts_df, "data/bls_timeseries.csv")
 message(sprintf("Saved data/bls_timeseries.csv (%d rows)", nrow(ts_df)))
 
 
-# ==============================================================================
-# 2. QCEW: County-Level Employment & Weekly Wages by Industry (CSV Slice API)
-# ==============================================================================
+# QCEW county employment and wages.
 qcew_industries <- c(
-  # "Urban vs. Rural Wealth Engines" bundle: two metro-hub sectors (Tech, Finance)
-  # vs. two rural/industrial sectors (Mining/Oil & Gas, Manufacturing)
   "10"    = "Total_All_Industries",
   "51"    = "Information_Tech_Media",
   "52"    = "Finance_Insurance",
   "21"    = "Mining_Oil_Gas_Extraction",
   "31_33" = "Manufacturing"
-  # Other optional sectors:
-  # , "44_45" = "Retail_Trade"
-  # , "62"    = "Healthcare_Social_Assistance"
-  # , "72"    = "Accommodation_Food_Services"
-  # , "54"    = "Professional_Scientific_Tech_Services"
-  # , "23"    = "Construction"
-  # , "48_49" = "Transportation_Warehousing"
-  # , "61"    = "Educational_Services_Private"
-  # , "71"    = "Arts_Entertainment_Recreation"
 )
 
-# Raw industry CSVs, downloaded once and reused for both county rows and
-# official national/state benchmark rows
+# Cache raw files for both county observations and official benchmarks.
 qcew_raw_cache <- list()
 
 fetch_qcew_counties <- function(year = 2024, quarter = "a", industries = qcew_industries) {
@@ -182,11 +150,6 @@ fetch_qcew_counties <- function(year = 2024, quarter = "a", industries = qcew_in
     )
     qcew_raw_cache[[paste(year, quarter, code)]] <<- mutate(df, industry_label = label)
 
-    # Raw QCEW industry CSVs mix national (US000), statewide (XX000), MSA, and county
-    # rows across ownership types (0 = All, 1-3 = Federal/State/Local Gov, 5 = Private).
-    # Keep county-level rows only so national/state summaries are never double-counted:
-    #   - "10" (Total All Industries): agglvl_code == 70 (County total) & own_code == 0 (All ownerships)
-    #   - 2-digit NAICS sectors:       agglvl_code == 74 (County by NAICS sector) & own_code == 5 (Private sector)
     if (code == "10") {
       df <- df |> filter(agglvl_code == 70, own_code == 0)
     } else {
@@ -212,9 +175,7 @@ qcew_df <- fetch_qcew_counties(year = 2024, quarter = "a")
 write_csv(qcew_df, "data/bls_qcew_county.csv")
 message(sprintf("Saved data/bls_qcew_county.csv (%d rows)", nrow(qcew_df)))
 
-# Official BLS benchmark rows for Task 3 verification (never summed with counties):
-#   US000 national:  agglvl 10 / own 0 (Total) and agglvl 14 / own 5 (private sector)
-#   XX000 statewide: agglvl 50 / own 0 (Total) and agglvl 54 / own 5 (private sector)
+# Keep national and statewide benchmark rows separate from county rows.
 qcew_bench <- list_rbind(qcew_raw_cache) |>
   filter(
     (industry_code == "10" & own_code == 0 & agglvl_code %in% c(10, 50)) |
@@ -229,9 +190,7 @@ write_csv(qcew_bench, "data/bls_qcew_benchmarks.csv")
 message(sprintf("Saved data/bls_qcew_benchmarks.csv (%d rows)", nrow(qcew_bench)))
 
 
-# ==============================================================================
-# 3. OEWS: Occupation Wages & Percentiles (Metro Areas & National)
-# ==============================================================================
+# OEWS national and metro occupational wages.
 fetch_oews_zip <- function(two_digit_year = "24", geo_suffix = "ma", file_keyword = NULL) {
   url <- sprintf("https://www.bls.gov/oes/special-requests/oesm%s%s.zip", two_digit_year, geo_suffix)
   message("  Downloading ", url)
@@ -258,7 +217,7 @@ fetch_oews_zip <- function(two_digit_year = "24", geo_suffix = "ma", file_keywor
     if (length(matches) > 0) xlsx_path <- matches[1]
   }
 
-  # Read all columns as text first so BLS '*', '#', '**' markers convert cleanly to NA
+  # Read as text so BLS suppression markers convert cleanly to NA.
   df <- read_excel(xlsx_path, col_types = "text") |>
     rename_with(tolower)
 
@@ -282,18 +241,15 @@ oews_nat <- fetch_oews_zip("24", "nat")
 write_csv(oews_nat, "data/bls_oews_national.csv")
 message(sprintf("Saved data/bls_oews_national.csv (%d rows)", nrow(oews_nat)))
 
-# ------------------------------------------------------------------------------
-# Optional extra datasets - uncomment any lines below to download:
-# ------------------------------------------------------------------------------
-# 1) OEWS Statewide occupational wages (May 2024):
+# Optional: OEWS statewide wages.
 # oews_state <- fetch_oews_zip("24", "st")
 # write_csv(oews_state, "data/bls_oews_state.csv")
 
-# 2) OEWS Nonmetropolitan / Balance-of-State areas (May 2024):
+# Optional: OEWS nonmetropolitan wages.
 # oews_nonmetro <- fetch_oews_zip("24", "ma", file_keyword = "bos")
 # write_csv(oews_nonmetro, "data/bls_oews_nonmetro.csv")
 
-# 3) Prior-year or quarterly QCEW county wages (e.g., 2023 annual or 2024 Q1):
+# Optional: prior-year or quarterly QCEW data.
 # qcew_2023 <- fetch_qcew_counties(year = 2023, quarter = "a")
 # write_csv(qcew_2023, "data/bls_qcew_county_2023.csv")
 # qcew_q1 <- fetch_qcew_counties(year = 2024, quarter = "1")

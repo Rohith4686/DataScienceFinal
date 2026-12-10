@@ -79,7 +79,7 @@ Legend: `[x]` done · `[ ]` to do · `[~]` partially done
 **Audit outputs**
 - [x] `audit_tbl` (13 checks, counts computed live) and `features_tbl`
 - [x] `filter_choices` set to the 4 sector labels
-- [ ] (Optional) Add `bls_timeseries.csv` 2025-10-01 gap audit if grader expects it
+- [x] Add `bls_timeseries.csv` 2025-10-01 gap audit; missing values remain NA and are documented rather than imputed
 
 ## Step 3 — Tab 1: Overview & Data Audit
 

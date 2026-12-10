@@ -1,33 +1,4 @@
-# ==============================================================================
-# WHERE WORK PAYS — SHINY DASHBOARD
-# ==============================================================================
-# How to run this app:
-#   0. Prerequisites: Make sure R (>= 4.1.0, recommended 4.4.x or 4.5.x) and
-#      RStudio Desktop are installed on your computer first, along with the
-#      required packages (run once inside the R Console):
-#        install.packages(c("shiny", "shinydashboard", "tidyverse", "scales",
-#                           "broom", "usmap", "ggridges"))
-#   1. The repository includes the BLS CSVs. To regenerate them, install the
-#      dependencies listed in fetch_bls_data.R and run from the project root:
-#        Rscript fetch_bls_data.R
-#   2. Do NOT rename this file - leave it named `app.R` right next to the `data/`
-#      folder so RStudio's green "Run App" button and `shiny::runApp()` find it.
-#   3. Launch the app using either method:
-#      (a) RStudio (easiest): Open `app.R` and click the green "Run App" button
-#          at the top-right of the script editor.
-#      (b) R Console (the `>` prompt - NOT bash/Terminal!):
-#          - In RStudio: click the "Console" tab (bottom-left pane with the `>`
-#            prompt), set your working directory (Session -> Set Working
-#            Directory -> To Source File Location), then type:
-#              shiny::runApp()
-#          - From a system Terminal (macOS / Linux / Windows): first `cd` into
-#            your project folder, type `R` and press Enter to open the
-#            interactive R Console (`>`), then type:
-#              shiny::runApp()
-#            (Type `q()` to exit the R Console when finished. Do NOT type
-#            `shiny::runApp()` directly into bash/Terminal.)
-#      To stop the app, click the red Stop icon in RStudio (or press Ctrl+C).
-# ==============================================================================
+# Where Work Pays - interactive BLS wage dashboard
 
 library(shiny)
 library(shinydashboard)
@@ -38,7 +9,7 @@ library(broom)
 library(usmap)
 library(ggridges)
 
-# Shared colorblind-safe ggplot2 theme (feel free to customize)
+# Shared plot theme.
 theme_bls <- function(base_size = 12) {
   theme_minimal(base_size = base_size) +
     theme(
@@ -52,8 +23,7 @@ theme_bls <- function(base_size = 12) {
     )
 }
 
-# Ready-to-use lookup table: 2-digit State FIPS -> postal abbreviation & U.S. Census Region
-# Use with QCEW via: mutate(state_fips = str_sub(area_fips, 1, 2)) |> left_join(state_lookup, by = "state_fips")
+# State FIPS, postal abbreviation, and Census region lookup.
 state_lookup <- tibble(
   state_fips = c(
     "01","02","04","05","06","08","09","10","11","12","13","15","16","17","18",
@@ -75,23 +45,7 @@ state_lookup <- tibble(
   )
 )
 
-# ==============================================================================
-# LOAD & CLEAN BLS DATASETS
-# ==============================================================================
-# Put your data-loading, auditing, cleaning, and feature-engineering R code
-# right here in the TOP section of app.R (above `ui <-` and `server <-`).
-# No separate .Rmd or extra script is needed! Code up here runs ONCE when the
-# app starts, and every object you create is automatically available inside
-# `server()` below.
-#
-# Choose at least 2 BLS datasets from `data/` that match your Task 1 lens.
-# IMPORTANT: Never call install.packages() or live BLS APIs inside app.R!
-#
-# 1a. Uncomment and load the CSVs you plan to use from `data/`:
-# Lens: Geographic Divide - "Urban vs. Rural Wealth Engines"
-#   QCEW 2024 county wages (Tech 51, Finance 52, Mining/Oil & Gas 21, Manufacturing 31-33)
-#   + OEWS May 2024 metro & national occupational wages.
-# FIPS / area / SOC codes are forced to character so leading zeros survive ("01001").
+# Load and clean BLS datasets once at startup.
 qcew_col_types <- cols(
   area_fips = col_character(), industry_code = col_character(),
   qtr = col_character(), .default = col_guess()
@@ -105,24 +59,16 @@ qcew_raw       <- read_csv("data/bls_qcew_county.csv",     col_types = qcew_col_
 qcew_bench_raw <- read_csv("data/bls_qcew_benchmarks.csv", col_types = qcew_col_types, show_col_types = FALSE)
 oews_msa_raw   <- read_csv("data/bls_oews_msa.csv",        col_types = oews_col_types, show_col_types = FALSE)
 oews_nat_raw   <- read_csv("data/bls_oews_national.csv",   col_types = oews_col_types, show_col_types = FALSE)
-# --- END STEP 1a -------------------------------------------------------------
-
-# 1b. Data audit, cleaning, and feature engineering
-#   - Audit missing values (e.g., 2025-10-01 time-series gaps, OEWS hourly/top-coded NAs)
-#   - Filter non-county rows ending in 000/999 and territories (> "56") in QCEW
-#   - Filter to ONE o_group level in OEWS (e.g., "detailed" or "major") because OEWS
-#     stacks nested summary levels (total/major/minor/broad/detailed) in one table,
-#     so summing without filtering o_group double-counts the same workers up to 5x!
-#   - Guard against zero/non-positive values and apply employment floors where needed
-#   - Engineer derived features for your chosen focus area (e.g., Real_Wage,
-#     quits_to_layoffs, workers_per_estab, spread_ratio, pay_skew, Metro Pay Premium)
-
-# ---- QCEW: county rows only, 50 states + DC ---------------------------------
-# fetch_bls_data.R already kept county-level rows (agglvl 70/74) and dropped
-# "N" (disclosure-suppressed) rows. Here we also drop:
-#   - unknown/unassigned counties ending in 999 (and any statewide 000 rows)
-#   - Puerto Rico (72) and Virgin Islands (78), which sit outside state_lookup
-#   - non-positive employment / establishments / wages (guards ratios & logs)
+timeseries_raw <- read_csv(
+  "data/bls_timeseries.csv",
+  col_types = cols(
+    series_id = col_character(), metric = col_character(),
+    year = col_integer(), month = col_integer(), date = col_date(),
+    value = col_double(), footnotes = col_character()
+  ),
+  show_col_types = FALSE
+)
+# QCEW: keep valid county rows in the 50 states and DC.
 industry_labels <- c(
   Information_Tech_Media    = "Tech & Information (51)",
   Finance_Insurance         = "Finance & Insurance (52)",
@@ -139,13 +85,11 @@ qcew_geo <- qcew_raw |>
   mutate(state_fips = str_sub(area_fips, 1, 2)) |>
   inner_join(state_lookup, by = "state_fips")
 
-# County names for chart labels (CT's 2022 planning-region FIPS may be absent
-# from usmap, so fall back to a FIPS label)
+# Connecticut planning regions may lack a usmap label, so use the FIPS as a fallback.
 county_names <- suppressWarnings(usmap::fips_info(unique(qcew_geo$area_fips))) |>
   transmute(area_fips = fips, county_name = paste0(str_remove(county, " County$"), ", ", abbr))
 
-# Official BLS benchmark rows (US000 national + XX000 statewide), kept separate
-# from county rows so they are never double-counted
+# Keep official benchmark rows separate from county observations.
 us_bench <- qcew_bench_raw |>
   filter(area_fips == "US000") |>
   transmute(
@@ -162,7 +106,7 @@ state_bench <- qcew_bench_raw |>
   mutate(state_fips = str_sub(area_fips, 1, 2)) |>
   inner_join(state_lookup, by = "state_fips")
 
-# All-industries county totals: used as the county-size denominator below
+# County totals provide the denominator for sector share and location quotient.
 qcew_total_clean <- qcew_geo |>
   filter(industry_label == "Total_All_Industries", annual_avg_emplvl > 0) |>
   left_join(county_names, by = "area_fips") |>
@@ -202,9 +146,7 @@ qcew_clean <- qcew_geo |>
   ) |>
   ungroup()
 
-# ---- OEWS national: detailed occupations only -------------------------------
-# OEWS stacks total/major/minor/broad/detailed levels in one table; each level
-# sums to the same ~154M workers, so every chart uses exactly one o_group.
+# OEWS: use detailed occupations to avoid hierarchy double-counting.
 soc_families <- oews_nat_raw |>
   filter(o_group == "major") |>
   transmute(soc_major = str_sub(occ_code, 1, 2), soc_family = str_remove(occ_title, " Occupations$"))
@@ -226,10 +168,7 @@ oews_nat_clean <- oews_nat_raw |>
   filter(o_group == "detailed") |>
   add_wage_features()
 
-# ---- OEWS metro: 50 states + DC, detailed + major levels --------------------
-# Drop Puerto Rico metros, shorten hyphenated names
-# ("San Jose-Sunnyvale-Santa Clara, CA" -> "San Jose, CA"), and protect
-# single-city hyphenated names like Winston-Salem.
+# Shorten metro labels while preserving hyphenated single-city names.
 shorten_metro <- function(x) {
   x |>
     str_replace_all("Winston-Salem", "Winston~Salem") |>
@@ -242,10 +181,7 @@ oews_msa_geo <- oews_msa_raw |>
   left_join(select(state_lookup, prim_state = state_abbr, region), by = "prim_state") |>
   mutate(metro_short = shorten_metro(area_title))
 
-# Metro Pay Premium joins each metro's detailed occupation to the U.S. median.
-# ~3,000 rows lack tot_emp / loc_quotient (suppressed) and tiny metros produce
-# extreme LQs (up to ~366), so has_emp and meets_floor (tot_emp >= 500) flag
-# rows usable in scatter plots and models.
+# Flag suppressed values and tiny metros before analyses.
 oews_msa_clean <- oews_msa_geo |>
   filter(o_group == "detailed") |>
   add_wage_features() |>
@@ -263,7 +199,10 @@ oews_msa_major <- oews_msa_geo |>
   filter(o_group == "major") |>
   add_wage_features()
 
-# ---- Data audit summary (shown on Tab 1) ------------------------------------
+# Audit summary displayed on the Overview tab.
+october_gap <- timeseries_raw |>
+  filter(date == as.Date("2025-10-01"), is.na(value))
+
 n_states_mining <- n_distinct(qcew_clean$state_abbr[qcew_clean$industry_label == "Mining_Oil_Gas_Extraction"])
 county_counts   <- qcew_clean |> count(industry_clean)
 county_count_txt <- paste0(county_counts$industry_clean, ": ", comma(county_counts$n), collapse = "; ")
@@ -309,7 +248,10 @@ audit_tbl <- tribble(
     "Flagged; dropped from dumbbell/spread_ratio views",
   "OEWS national", "Missing a_median / a_pct90 / h_median (detailed)",
     paste0(sum(is.na(oews_nat_clean$a_median)), " / ", sum(is.na(oews_nat_clean$a_pct90)), " / ", sum(is.na(oews_nat_clean$h_median))),
-    "Use annual columns (hourly NA for teachers, pilots); drop NA before charts"
+    "Use annual columns (hourly NA for teachers, pilots); drop NA before charts",
+  "BLS time series", "Missing values on 2025-10-01",
+    paste0(nrow(october_gap), " of ", n_distinct(timeseries_raw$metric), " metrics"),
+    "Preserved as NA; the 2025 appropriations lapse is documented rather than imputed"
 )
 
 features_tbl <- tribble(
@@ -324,8 +266,6 @@ features_tbl <- tribble(
   "spread_ratio / pay_gap", "OEWS", "a_pct90 / a_pct10 and a_pct90 - a_pct10", "Career earnings upside within an occupation",
   "pay_skew", "OEWS", "(a_mean - a_median) / a_median", "Top-heaviness of pay"
 )
-# --- END STEP 1b -------------------------------------------------------------
-
 filter_choices <- levels(qcew_clean$industry_clean)
 metro_jobs <- oews_msa_clean |>
   filter(meets_floor, is.finite(a_median), is.finite(loc_quotient)) |>
@@ -336,9 +276,7 @@ metro_jobs <- oews_msa_clean |>
 pay_range_jobs <- oews_nat_clean |>
   filter(is.finite(a_pct10), is.finite(a_pct90), a_pct10 > 0, a_pct90 > a_pct10)
 
-# ==============================================================================
-# STATISTICAL HYPOTHESIS TEST (Task 5A)
-# ==============================================================================
+# One-way ANOVA: compare log wages across Census regions.
 information_counties <- qcew_clean |>
   filter(industry_label == "Information_Tech_Media", !is.na(region), is.finite(log_wkly_wage))
 region_test <- aov(log_wkly_wage ~ region, data = information_counties)
@@ -346,9 +284,7 @@ region_result <- broom::tidy(region_test) |> filter(term == "region")
 region_sizes <- information_counties |> count(region)
 
 
-# ==============================================================================
-# 3. USER INTERFACE (UI) - 3-TAB LAYOUT WITH ALL CSS PRE-BUILT
-# ==============================================================================
+# User interface.
 ui <- dashboardPage(
   skin = "blue",
 
@@ -364,7 +300,6 @@ ui <- dashboardPage(
       menuItem("Test, lm() & Predictor", tabName = "model",    icon = icon("calculator"))
     ),
 
-    # --- Sidebar Filters for Tab 2 (Charts) ---
     conditionalPanel(
       condition = "input.tabs == 'charts'",
       div(
@@ -394,7 +329,6 @@ ui <- dashboardPage(
       )
     ),
 
-    # --- Sidebar Note for Tab 3 (Model) ---
     conditionalPanel(
       condition = "input.tabs == 'model'",
       div(
@@ -412,13 +346,6 @@ ui <- dashboardPage(
   ),
 
   dashboardBody(
-    # --------------------------------------------------------------------------
-    # PRE-BUILT RESPONSIVE CSS & JS (OPTIONAL TO EDIT)
-    # You are welcome to customize or build a different dashboard layout,
-    # but it is not required. Fixes: (1) Side-by-side equal-height KPI cards,
-    # (2) Smooth scrolling when sidebar opens, (3) Overlay sidebar on narrow
-    # screens so plots never clip, and (4) Auto-resize plots on sidebar toggle.
-    # --------------------------------------------------------------------------
     tags$head(
       tags$style(HTML("
         /* Modern clean header & light pill-based sidebar navigation */
@@ -634,9 +561,6 @@ ui <- dashboardPage(
     ),
 
     tabItems(
-      # =======================================================================
-      # TAB 1: OVERVIEW & DATA AUDIT (Task 1 & Task 2)
-      # =======================================================================
       tabItem(
         tabName = "overview",
         fluidRow(
@@ -659,7 +583,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Side-by-side KPI cards (always use width = NULL inside .kpi-row)
         div(
           class = "kpi-row",
           valueBoxOutput("kpi_overview_1", width = NULL),
@@ -688,12 +611,8 @@ ui <- dashboardPage(
         )
       ),
 
-      # =======================================================================
-      # TAB 2: INTERACTIVE DATA STORY & CHARTS (Task 3 + Task 4: 6+ Chart Types)
-      # =======================================================================
       tabItem(
         tabName = "charts",
-        # Task 3 Weighted vs. Unweighted KPIs
         div(
           class = "kpi-row",
           valueBoxOutput("kpi_total_emp", width = NULL),
@@ -701,7 +620,6 @@ ui <- dashboardPage(
           valueBoxOutput("kpi_unweighted_med", width = NULL)
         ),
 
-        # Chart 1 + Task 3 Summary Table
         fluidRow(
           box(
             title = "Chart 1: County Wage Distribution by Selected Sector",
@@ -718,7 +636,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Charts 2 & 3
         fluidRow(
           box(
             title = "Chart 2: County Weekly Wage Choropleth",
@@ -734,7 +651,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Charts 4 & 5
         fluidRow(
           box(
             title = "Chart 4: Metro Specialization & Pay",
@@ -750,7 +666,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Chart 6
         fluidRow(
           box(
             title = "Chart 6: Typical County & Worker Pay by Region",
@@ -761,12 +676,8 @@ ui <- dashboardPage(
         )
       ),
 
-      # =======================================================================
-      # TAB 3: HYPOTHESIS TEST, LINEAR MODEL (lm) & LIVE PREDICTOR (Task 5)
-      # =======================================================================
       tabItem(
         tabName = "model",
-        # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
             title = "Regional Wage Differences in Information",
@@ -776,7 +687,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Task 5B: Model Rationale & Goodness-of-Fit KPIs
         fluidRow(
           box(
             width = 12, status = "primary",
@@ -793,7 +703,6 @@ ui <- dashboardPage(
           valueBoxOutput("kpi_fstat", width = NULL)
         ),
 
-        # Live Prediction Inputs + Benchmark Plot
         fluidRow(
           box(
             title = "Enter Values for Live Prediction (predict())",
@@ -812,7 +721,6 @@ ui <- dashboardPage(
           )
         ),
 
-        # Coefficient Table + Trend & Residual Diagnostics
         fluidRow(
           box(
             title = "OLS Coefficient Table (broom::tidy)",
@@ -840,12 +748,9 @@ ui <- dashboardPage(
   )
 )
 
-# ==============================================================================
-# SHINY OUTPUTS AND REACTIVE CONTROLS
-# ==============================================================================
+# Server outputs and reactive controls.
 server <- function(input, output, session) {
 
-  # --- TAB 1 OUTPUTS (Overview & Data Audit) ---------------------------------
   output$kpi_overview_1 <- renderValueBox({
     valueBox(comma(nrow(qcew_clean)), "QCEW County-Sector Rows", color = "light-blue", width = NULL)
   })
@@ -864,7 +769,6 @@ server <- function(input, output, session) {
   output$audit_table    <- renderTable(audit_tbl,    striped = TRUE, width = "100%")
   output$features_table <- renderTable(features_tbl, striped = TRUE, width = "100%")
 
-  # --- TAB 2 OUTPUTS (Interactive Explorer, Task 3 & 6+ Charts) --------------
   filtered_data <- reactive({
     req(input$selected_industry, input$min_emp)
     df <- qcew_clean |>
@@ -1135,7 +1039,6 @@ server <- function(input, output, session) {
             largest$region, 100 * largest$gap)
   })
 
-  # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
   output$hypothesis_test_table <- renderTable({
     rejected <- region_result$p.value < 0.05
     tibble(
@@ -1156,7 +1059,7 @@ server <- function(input, output, session) {
       )
     )
   }, striped = TRUE, width = "100%")
-  # Fit once per session. Prediction inputs only update the predicted values.
+  # Fit once per session; prediction inputs update only the prediction.
   model_data <- qcew_clean |>
     filter(is.finite(log_wkly_wage), is.finite(workers_per_estab), workers_per_estab > 0,
            is.finite(annual_avg_estabs), annual_avg_estabs > 0, !is.na(industry_clean))
@@ -1317,7 +1220,4 @@ server <- function(input, output, session) {
   })
 }
 
-# ==============================================================================
-# 4. LAUNCH THE APP
-# ==============================================================================
 shinyApp(ui, server)
